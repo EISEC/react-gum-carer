@@ -23,7 +23,19 @@ import { codeExamples, questions, skills, techLayers, terms } from "./data";
 import { codeTasks, examQuestions, topics } from "./examData";
 import { lessons } from "./lessons";
 import { userMaterials } from "./userMaterials.generated";
+import { correctedImageCode, corrections } from "./curatedCorrections";
 import type { Question } from "./types";
+
+const verifiedMaterials = userMaterials.map((item) => {
+  const correction = corrections[item.id];
+  return {
+    ...item,
+    originalAnswer: item.answer,
+    answer: correction?.answer ?? item.answer,
+    correctionNote: correction?.note,
+    verifiedSource: correction?.source,
+  };
+});
 
 const topicCategory: Record<string, Question["category"]> = {
   js: "JavaScript",
@@ -32,21 +44,26 @@ const topicCategory: Record<string, Question["category"]> = {
   web: "HTML",
   css: "CSS",
 };
-const userTrainerQuestions: Question[] = userMaterials.map((item) => ({
+const userTrainerQuestions: Question[] = verifiedMaterials.map((item) => ({
   id: item.id,
   category: topicCategory[item.topic] ?? "Architecture",
   level: "Оба",
   question: item.question,
   short: `Материал пользователя · ${item.source}`,
-  answer: item.answer,
+  answer: [
+    ...item.answer,
+    ...item.images
+      .filter((image) => image.ocr)
+      .map((image) => `Код/текст из изображения (OCR):\n${image.ocr}`),
+  ],
   redFlags: ["Ответ без объяснения механизма", "Перечисление без практического примера"],
   keywords: item.question.split(/\s+/).slice(0, 5),
 }));
 const allTrainerQuestions = [...questions, ...userTrainerQuestions];
 
-const userExamQuestions = userMaterials.map((item, index) => {
-  const same = userMaterials.filter((x) => x.topic === item.topic && x.id !== item.id);
-  const correct = item.answer[0] ?? "Смотрите развёрнутый материал в учебнике.";
+const userExamQuestions = verifiedMaterials.map((item, index) => {
+  const same = verifiedMaterials.filter((x) => x.topic === item.topic && x.id !== item.id);
+  const correct = item.answer[0] ?? item.images[0]?.ocr.split("\n")[0] ?? "Смотрите развёрнутый материал в учебнике.";
   const distractors = [1, 3, 5].map(
     (offset) => same[(index + offset) % Math.max(same.length, 1)]?.answer[0] ?? "Это утверждение относится к другой концепции.",
   );
@@ -60,7 +77,10 @@ const userExamQuestions = userMaterials.map((item, index) => {
     code: undefined,
     options: rotated,
     correct: rotated.indexOf(correct),
-    explanation: item.answer.slice(0, 5).join(" "),
+    explanation: [
+      ...item.answer.slice(0, 5),
+      ...item.images.slice(0, 2).map((image) => `Из изображения: ${image.ocr}`),
+    ].join(" "),
     difficulty: "Senior" as const,
   };
 });
@@ -911,7 +931,7 @@ function Textbook() {
   const [error, setError] = useState("");
   const [openConcept, setOpenConcept] = useState(0);
   const [openMaterial, setOpenMaterial] = useState<number | null>(0);
-  const userChapter = userMaterials.filter((item) => item.topic === topicId);
+  const userChapter = verifiedMaterials.filter((item) => item.topic === topicId);
 
   useEffect(() => {
     setCode(lesson.lab.code);
@@ -1170,6 +1190,15 @@ function Textbook() {
                     </button>
                     {openMaterial === i && (
                       <div className="fade p-5">
+                        {item.correctionNote && (
+                          <div className="mb-5 rounded-2xl border border-emerald-300/15 bg-emerald-300/7 p-4">
+                            <div className="text-[10px] font-black uppercase tracking-wider text-emerald-300">
+                              ✓ Технически проверено и исправлено
+                            </div>
+                            <p className="mt-2 text-sm leading-6 text-emerald-100">{item.correctionNote}</p>
+                            {item.verifiedSource && <a href={item.verifiedSource} target="_blank" rel="noreferrer" className="mt-2 inline-block text-xs text-cyan-300 underline">Официальный источник</a>}
+                          </div>
+                        )}
                         <div className="mb-3 text-[10px] font-black uppercase tracking-wider text-emerald-300">
                           Развёрнутый ответ
                         </div>
@@ -1180,6 +1209,44 @@ function Textbook() {
                             </p>
                           ))}
                         </div>
+                        {item.images.length > 0 && (
+                          <div className="mt-6 space-y-5">
+                            <div className="text-[10px] font-black uppercase tracking-wider text-cyan-300">
+                              Примеры из изображений · оригинал + OCR
+                            </div>
+                            {item.images.map((image, imageIndex) => (
+                              <div key={image.path} className="overflow-hidden rounded-2xl border border-white/8 bg-black/15">
+                                <div className="border-b border-white/7 p-3 text-xs text-slate-500">
+                                  Изображение {imageIndex + 1}
+                                </div>
+                                <div className="grid lg:grid-cols-2">
+                                  <div className="bg-white p-3">
+                                    <img
+                                      src={image.path}
+                                      alt={`Пример к вопросу: ${item.question}`}
+                                      className="mx-auto max-h-[520px] w-auto max-w-full object-contain"
+                                      loading="lazy"
+                                    />
+                                  </div>
+                                  <div className="border-t border-white/7 p-4 lg:border-l lg:border-t-0">
+                                    <div className="mb-2 text-[10px] font-black uppercase tracking-wider text-emerald-300">
+                                      Распознанный текст и код
+                                    </div>
+                                    <pre className="max-h-[520px] overflow-auto whitespace-pre-wrap font-mono text-xs leading-6 text-slate-300">
+                                      {image.ocr || "OCR не смог надёжно распознать содержимое; используйте оригинал слева."}
+                                    </pre>
+                                    {correctedImageCode[image.path] && (
+                                      <div className="mt-5 border-t border-white/8 pt-4">
+                                        <div className="mb-2 text-[10px] font-black uppercase tracking-wider text-cyan-300">Вручную исправленный код</div>
+                                        <pre className="whitespace-pre-wrap font-mono text-xs leading-6 text-cyan-100">{correctedImageCode[image.path]}</pre>
+                                      </div>
+                                    )}
+                                  </div>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
                         <div className="mt-4 text-xs text-slate-600">Источник: {item.source}</div>
                       </div>
                     )}
@@ -1600,7 +1667,8 @@ function CodeLab() {
 }
 function CodePractice() {
   const [group, setGroup] = useState("Все");
-  const groups = ["Все", ...new Set(codeExamples.map((x) => x.group))];
+  const imageMaterials = verifiedMaterials.filter((item) => item.images.length > 0);
+  const groups = ["Все", "Ваши документы", ...new Set(codeExamples.map((x) => x.group))];
   const found = codeExamples.filter(
     (x) => group === "Все" || x.group === group,
   );
@@ -1639,6 +1707,29 @@ function CodePractice() {
         </div>
       </Card>
       <div className="space-y-5">
+        {(group === "Все" || group === "Ваши документы") &&
+          imageMaterials.map((item) => (
+            <Card key={`image-${item.id}`} className="overflow-hidden">
+              <div className="border-b border-white/7 p-5">
+                <div className="text-xs font-bold text-amber-300">Ваш документ · {item.topic.toUpperCase()}</div>
+                <h3 className="mt-1 text-lg font-black text-white">{item.question}</h3>
+              </div>
+              <div className="space-y-5 p-5">
+                {item.images.map((image) => (
+                  <div key={image.path} className="grid overflow-hidden rounded-2xl border border-white/7 lg:grid-cols-2">
+                    <div className="bg-white p-3">
+                      <img src={image.path} alt={`Код: ${item.question}`} className="mx-auto max-h-[500px] max-w-full object-contain" loading="lazy" />
+                    </div>
+                    <div className="border-t border-white/7 bg-[#050d17] p-4 lg:border-l lg:border-t-0">
+                      <div className="mb-2 text-[10px] font-black uppercase tracking-wider text-emerald-300">OCR-код / текст</div>
+                      <pre className="max-h-[500px] overflow-auto whitespace-pre-wrap font-mono text-xs leading-6 text-slate-300">{image.ocr || "Содержимое доступно на оригинальном изображении."}</pre>
+                      {correctedImageCode[image.path] && <><div className="my-4 border-t border-white/8"/><div className="mb-2 text-[10px] font-black uppercase tracking-wider text-cyan-300">Проверенный код</div><pre className="whitespace-pre-wrap font-mono text-xs leading-6 text-cyan-100">{correctedImageCode[image.path]}</pre></>}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </Card>
+          ))}
         {found.map((x) => (
           <Card key={x.id} className="overflow-hidden">
             <div className="flex flex-col gap-3 border-b border-white/7 p-5 md:flex-row md:items-center md:justify-between">
